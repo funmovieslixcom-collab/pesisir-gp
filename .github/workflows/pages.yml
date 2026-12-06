@@ -1,0 +1,83 @@
+name: Publish Pesisir GP
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pesisir-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Fetch pinned LibreCorsa source
+        uses: actions/checkout@v6
+        with:
+          repository: librecorsa/librecorsa
+          ref: 0497b3c38d94a569b322bd4ec681db4a42922cac
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Apply Pesisir GP patch
+        run: |
+          set -euo pipefail
+          while IFS= read -r line; do printf '%s' "$line" | base64 -d; done < pesisir.patch.gz.b64 | gzip -dc > pesisir.patch
+          git -C engine apply --index ../pesisir.patch
+      - name: Build for GitHub Pages
+        working-directory: engine
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          NEXT_PUBLIC_BASE_PATH: /pesisir-gp
+          NEXT_PUBLIC_SITE_URL: https://funmovieslixcom-collab.github.io
+        run: |
+          npm ci
+          npm run build
+          test -s out/index.html
+          test -s out/play/index.html
+          test -s out/tracks/pesisir_kuantan/track_data.json
+          grep -q '/pesisir-gp/_next/' out/index.html
+      - name: Include corresponding source and notices
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          mkdir -p out/source
+          tree=$(git write-tree)
+          git archive --format=tar.gz --prefix=Pesisir_GP_source/ "$tree" > out/source/pesisir-gp-source.tar.gz
+          cp LICENSE CREDITS.md THIRD_PARTY_NOTICES.md out/source/
+          cat > out/source/index.html <<'EOF'
+          <!doctype html><html lang="en"><meta charset="utf-8"><title>Pesisir GP source</title>
+          <h1>Pesisir GP source</h1><p>Based on LibreCorsa by Alp Yalay and contributors.</p>
+          <ul><li><a href="pesisir-gp-source.tar.gz">Download corresponding source</a></li>
+          <li><a href="LICENSE">Licence</a></li><li><a href="CREDITS.md">Credits</a></li>
+          <li><a href="THIRD_PARTY_NOTICES.md">Third-party notices</a></li></ul>
+          <p><a href="../">Back to Pesisir GP</a></p></html>
+          EOF
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: engine/out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Deploy Pesisir GP
+        id: deployment
+        uses: actions/deploy-pages@v4
